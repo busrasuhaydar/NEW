@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Model Viewer - scene.gltf</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #111;
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+            font-family: Arial, sans-serif;
+        }
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            max-width: 100%;
+            max-height: 100%;
+        }
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 18px;
+            z-index: 1000;
+            text-align: center;
+        }
+        #error {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ff6b6b;
+            font-size: 16px;
+            text-align: center;
+            z-index: 1000;
+            background: rgba(0,0,0,0.9);
+            padding: 20px;
+            border-radius: 10px;
+            border: 1px solid #ff6b6b;
+            max-width: 400px;
+        }
+        .progress-bar {
+            width: 200px;
+            height: 4px;
+            background: #333;
+            border-radius: 2px;
+            margin: 10px auto;
+            overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%;
+            background: #4CAF50;
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">
+        <div>Model yükleniyor...</div>
+        <div class="progress-bar">
+            <div class="progress-fill" id="progress"></div>
+        </div>
+        <div id="percent">0%</div>
+    </div>
+    
+    <div id="error">
+        <h3>❌ Model yüklenemedi!</h3>
+        <p>Kontrol edilecekler:</p>
+        <ul style="text-align: left;">
+            <li><strong>scene.gltf</strong> dosyası var mı?</li>
+            <li><strong>Material_baseColor.jpeg</strong> dosyası var mı?</li>
+            <li>Dosya isimleri doğru yazılmış mı?</li>
+            <li>Dosyalar aynı klasörde mi?</li>
+        </ul>
+        <p><small>Console'da (F12) detaylı hatayı görebilirsiniz.</small></p>
+    </div>
+    
+    <div id="canvas-container"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <script>
+        console.log('🚀 3D Model Viewer başlatılıyor...');
+        
+        // Scene setup
+        const scene = new THREE.Scene();
+        
+        // Camera
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(5, 5, 5);
+        
+        // Renderer
+        const renderer = new THREE.WebGLRenderer({ 
+            alpha: true, 
+            antialias: true,
+            powerPreference: "high-performance"
+        });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setClearColor(0x111111);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+        
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+        
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+        scene.add(ambientLight);
+        
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 1.0);
+        directionalLight.position.set(10, 10, 5);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.mapSize.width = 2048;
+        directionalLight.shadow.mapSize.height = 2048;
+        scene.add(directionalLight);
+        
+        // Additional lights
+        const light1 = new THREE.DirectionalLight(0xffffff, 0.5);
+        light1.position.set(-10, 5, -5);
+        scene.add(light1);
+        
+        const light2 = new THREE.DirectionalLight(0xffffff, 0.3);
+        light2.position.set(0, -10, 10);
+        scene.add(light2);
+        
+        // Controls
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.screenSpacePanning = false;
+        controls.minDistance = 1;
+        controls.maxDistance = 100;
+        controls.maxPolarAngle = Math.PI;
+        
+        // UI Functions
+        function updateProgress(percent) {
+            document.getElementById('progress').style.width = percent + '%';
+            document.getElementById('percent').textContent = Math.round(percent) + '%';
+        }
+        
+        function hideLoading() {
+            document.getElementById('loading').style.display = 'none';
+        }
+        
+        function showError(message) {
+            document.getElementById('loading').style.display = 'none';
+            document.getElementById('error').style.display = 'block';
+            if (message) {
+                document.getElementById('error').innerHTML += `<p><strong>Hata:</strong> ${message}</p>`;
+            }
+        }
+        
+        // Model loading
+        let mixer;
+        const loader = new THREE.GLTFLoader();
+        
+        console.log('📁 Dosya aranıyor: ./scene.gltf');
+        console.log('📁 Texture aranıyor: ./Material_baseColor.jpeg');
+        
+        // Load the model
+        loader.load(
+            './scene.gltf',
+            function (gltf) {
+                console.log('✅ GLTF yüklendi!', gltf);
+                hideLoading();
+                
+                const model = gltf.scene;
+                
+                // Get model bounds
+                const box = new THREE.Box3().setFromObject(model);
+                const center = box.getCenter(new THREE.Vector3());
+                const size = box.getSize(new THREE.Vector3());
+                const maxDim = Math.max(size.x, size.y, size.z);
+                
+                console.log('📐 Model boyutu:', size);
+                console.log('📍 Model merkezi:', center);
+                
+                // Scale and center the model
+                const scale = 5.0 / maxDim;
+                model.scale.setScalar(scale);
+                model.position.copy(center).multiplyScalar(-scale);
+                
+                // Setup materials and shadows
+                let materialCount = 0;
+                model.traverse((child) => {
+                    if (child.isMesh) {
+                        child.castShadow = true;
+                        child.receiveShadow = true;
+                        materialCount++;
+                        
+                        if (child.material) {
+                            // Ensure material updates properly
+                            child.material.needsUpdate = true;
+                            
+                            // Log texture info
+                            if (child.material.map) {
+                                console.log('🎨 Texture bulundu:', child.material.map.image?.src || 'src yok');
+                            }
+                        }
+                    }
+                });
+                
+                console.log('🎨 Materyal sayısı:', materialCount);
+                
+                // Add to scene
+                scene.add(model);
+                
+                // Setup animations
+                if (gltf.animations && gltf.animations.length > 0) {
+                    mixer = new THREE.AnimationMixer(model);
+                    gltf.animations.forEach((clip) => {
+                        const action = mixer.clipAction(clip);
+                        action.play();
+                    });
+                    console.log('🎬 Animasyonlar:', gltf.animations.length);
+                }
+                
+                // Position camera
+                const distance = maxDim * 2;
+                camera.position.set(distance, distance * 0.5, distance);
+                camera.lookAt(center);
+                controls.target.copy(center);
+                controls.update();
+                
+                console.log('📷 Kamera konumu:', camera.position);
+                console.log('✨ Model başarıyla yüklendi!');
+            },
+            function (progress) {
+                if (progress.lengthComputable) {
+                    const percent = (progress.loaded / progress.total) * 100;
+                    updateProgress(percent);
+                    console.log('📊 Yükleme:', percent.toFixed(1) + '%');
+                }
+            },
+            function (error) {
+                console.error('❌ GLTF yükleme hatası:', error);
+                
+                // Try GLB as fallback
+                console.log('🔄 GLB deneniyor...');
+                loader.load(
+                    './scene.glb',
+                    function (gltf) {
+                        console.log('✅ GLB fallback başarılı!');
+                        hideLoading();
+                        
+                        const model = gltf.scene;
+                        const box = new THREE.Box3().setFromObject(model);
+                        const center = box.getCenter(new THREE.Vector3());
+                        const size = box.getSize(new THREE.Vector3());
+                        const maxDim = Math.max(size.x, size.y, size.z);
+                        
+                        const scale = 5.0 / maxDim;
+                        model.scale.setScalar(scale);
+                        model.position.copy(center).multiplyScalar(-scale);
+                        
+                        model.traverse((child) => {
+                            if (child.isMesh) {
+                                child.castShadow = true;
+                                child.receiveShadow = true;
+                            }
+                        });
+                        
+                        scene.add(model);
+                        
+                        if (gltf.animations && gltf.animations.length > 0) {
+                            mixer = new THREE.AnimationMixer(model);
+                            gltf.animations.forEach((clip) => {
+                                mixer.clipAction(clip).play();
+                            });
+                        }
+                        
+                        const distance = maxDim * 2;
+                        camera.position.set(distance, distance * 0.5, distance);
+                        camera.lookAt(center);
+                        controls.target.copy(center);
+                        controls.update();
+                    },
+                    function (progress) {
+                        if (progress.lengthComputable) {
+                            const percent = (progress.loaded / progress.total) * 100;
+                            updateProgress(percent);
+                        }
+                    },
+                    function (fallbackError) {
+                        console.error('❌ GLB fallback hatası:', fallbackError);
+                        showError(fallbackError.message || 'Dosya bulunamadı');
+                    }
+                );
+            }
+        );
+        
+        // Window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+        
+        // Animation loop
+        const clock = new THREE.Clock();
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            const delta = clock.getDelta();
+            
+            if (mixer) {
+                mixer.update(delta);
+            }
+            
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        
+        animate();
+        
+        console.log('🎮 Render döngüsü başlatıldı');
+    </script>
+</body>
+</html>
